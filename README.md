@@ -51,7 +51,7 @@ foreach (['catalog' => $catalog, 'news' => $news] as $list => $result) {
 
 Для запроса `?material=glass&sort=name&size=40&PAGEN_2=1&PAGEN_5=2` ссылка «Ещё» товаров ведёт на `/catalog/?material=glass&sort=name&size=40&PAGEN_2=2&PAGEN_5=2`: каталог открывает следующую страницу, новости остаются на своей. На последней странице `nextUrl` равен `null`.
 
-`links()` возвращает объект с полями `current`, `total`, `hasNext`, `pages`, `prevUrl` и `nextUrl`, а `toArray()` отдаёт их массивом для шаблона или JSON.
+`PageState::links()` возвращает объект `PageLinks` с публичными полями `pages` (список страниц с ключами `number` и `url`), `prevUrl` и `nextUrl`. Номер текущей страницы и общее число страниц доступны в `PageState` через `current` и `total`, а наличие следующей страницы возвращает `PageState::hasNext()`. Метод `PageLinks::toArray()` отдаёт массив с ключами `current`, `total`, `hasNext`, `pages`, `prevUrl` и `nextUrl` для шаблона или JSON.
 
 ### Vue и API
 
