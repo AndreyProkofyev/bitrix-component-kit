@@ -1,108 +1,84 @@
 # Bitrix Component Kit
 
-В приложениях на Laravel и Symfony контроллер разбирает запрос, выборка возвращает страницу данных, а представление решает, где вывести навигацию. Такое разделение особенно полезно на большой витрине. Когда покупатель выбирает 40 товаров на странице, размер выборки нужно передать базе до получения товаров. Перенос кнопки «Ещё» под рекламный блок не должен менять эту выборку.
+В Laravel и Symfony контроллер разбирает запрос, выборка возвращает страницу данных, а представление решает, где показать навигацию. Перенос строки страниц под рекламный блок или передача её в JSON не меняют саму выборку.
 
-В 1С-Битрикс каталог и новости уже умеют листаться независимо. Но как после обоих компонентов вывести две свои кнопки и передать те же переходы клиенту? У каждого списка свой `NavNum`. Если жёстко задать `PAGEN_1`, после добавления списка выше кнопка каталога может начать листать новости.
+В 1С-Битрикс компоненты каталога и новостей уже листаются независимо, а штатная постраничная навигация выводит готовые ссылки внутри шаблона компонента. Сложности начинаются, когда навигация нужна в другом месте страницы или в JSON для фронтенда. У каждого списка свой номер `NavNum`, и если зашить в ссылку `PAGEN_1`, после добавления списка выше кнопка каталога может начать листать новости.
 
-**Bitrix Component Kit** собирает строку страниц и адрес для «Ещё» из результата выборки. После работы компонента передайте в отдельный блок или JSON номера страниц и готовые URL.
+**Bitrix Component Kit** позволяет получить данные навигации после работы компонента. `result_modifier.php` сохраняет состояние навигации из `NAV_RESULT`, `setResultCacheKeys()` оставляет его в кеше компонента, а `IncludeComponent()` с `returnResult: true` возвращает его странице. Дальше страница строит из этого состояния ссылки и выводит их где угодно: ниже на странице, в шаблоне для Vue или в API.
 
 ```php
-#region Контроллер витрины
-use Proand\Bitrix\Components\Navigation;
-
-$links = Navigation::fromResult(result: $nav)?->links(path: '/catalog/', query: $publicQuery);
-$pagination = $links?->toArray();
-$more = $links?->nextUrl;
-#endregion Контроллер витрины
+#region result_modifier.php
+$nav = $arResult['NAV_RESULT'] ?? null;
+$arResult['NAV_STATE'] = is_object(value: $nav) ? Navigation::fromResult(result: $nav)?->toArray() : null;
+$this->getComponent()->setResultCacheKeys(arResultCacheKeys: ['NAV_STATE']);
+#endregion result_modifier.php
 ```
-
-Здесь `$nav` — объект `NAV_RESULT`. При `NavNum = 2` и первой странице из четырёх переход ведёт на `/catalog/?sort=name&size=40&PAGEN_5=2&PAGEN_2=2`. Новости остаются на второй странице. На последней странице каталога `nextUrl` равен `null`, номера и переход назад остаются.
 
 ## Кейсы
 
-### Строка страниц под двумя компонентами
+### Навигация ниже списков товаров и новостей
 
-В интернет-магазине товаров после сетки и новостей идёт рекламный блок. Под ним дизайнер разместил обе навигации. В [контроллере](examples/controller.php) магазин задаёт размер и сортировку до выборки. В шаблонах компонентов уберите повторный вывод `NAV_STRING` и сохраните состояние без адресов текущего запроса.
+В интернет-магазине товаров на странице каталога стоят сетка товаров и лента новостей. Дизайнер разместил обе навигации внизу, под рекламным блоком.
 
-```php
-#region result_modifier.php каждого списка
-use Proand\Bitrix\Components\Navigation;
-
-$nav = $arResult['NAV_RESULT'] ?? null;
-$arResult['SHOP_PAGE'] = is_object(value: $nav) ? Navigation::fromResult(result: $nav)?->toArray() : null;
-$this->getComponent()->setResultCacheKeys(arResultCacheKeys: ['SHOP_PAGE']);
-#endregion result_modifier.php каждого списка
-```
-
-После `IncludeComponent` с `returnResult: true` восстановите состояние из результата. При попадании в кеш ссылки соберутся с актуальными фильтрами и страницей соседнего списка.
+**Было.** Штатная навигация выводится внутри шаблона компонента. Чтобы показать её ниже, ссылку следующей страницы собирают вручную, а номер `PAGEN_n` подбирают по месту компонента на странице:
 
 ```php
-#region catalog/index.php
-use Proand\Bitrix\Components\PageState;
-
-$data = $catalog['SHOP_PAGE'] ?? null;
-$links = $data === null ? null : PageState::fromArray(data: $data)->links(
-    path: '/catalog/', query: $input['query'], radius: 3,
-);
-$panel = require __DIR__ . '/../local/templates/shop/include/panel.php';
-echo $panel(title: 'Товары', pagination: $links?->toArray());
-#endregion catalog/index.php
-```
-
-[Полный пример](examples/README.md) проводит запрос через оба компонента. `pages` содержит пары `number` и `url` в пределах `radius` страниц слева и справа от текущей. При радиусе 3 видны все четыре страницы примера. По умолчанию радиус 2, допустимо от 0 до 100. Даже при нуле доступны `prevUrl` и `nextUrl`. Остальные поля `toArray()` — `current`, `total` и `hasNext`.
-
-### Собственная кнопка «Ещё»
-
-Штатный `CDBResult::GetPageNavStringEx()` и `bitrix:system.pagenavigation` уже учитывают запрос и выводят готовую навигацию. Для другой разметки, AJAX и API часто приходится собирать переход вручную. Даже для проверенных данных с прямой нумерацией нужен отдельный код.
-
-```php
-#region Один переход без пакета
+#region Штатный код
 $next = null;
 if ($nav->NavPageNomer < $nav->NavPageCount) {
     $query = $publicQuery;
     $query['PAGEN_' . $nav->NavNum] = $nav->NavPageNomer + 1;
     $next = '/catalog/?' . http_build_query(data: $query, arg_separator: '&', encoding_type: PHP_QUERY_RFC3986);
 }
-#endregion Один переход без пакета
+#endregion Штатный код
 ```
 
-С пакетом достаточно `$links?->nextUrl`. Если обработчик сам формирует запрос, `Navigation::next(result: $nav)` вернёт только `['parameter' => 'PAGEN_2', 'page' => 2]` либо `null`. Обновление сетки и маршрутизация остаются в приложении.
-
-### ЧПУ и ссылки для поисковых систем
-
-`PageState::links()` по умолчанию подставляет свой `PAGEN_n`, включая первую страницу. Для маршрута `/catalog/page-2/` передайте [PageUrlBuilder](examples/navigation.php). Его `url(string $path, array $query, string $parameter, int $page): string` получает запрос без параметра этого списка. Входящий маршрут должен передать номер выборке. Для собственной выборки с именованной навигацией есть также `Bitrix\Main\UI\PageNavigation` с другим контрактом.
+**Стало.** В [result_modifier.php](examples/local/templates/shop/components/bitrix/catalog.section/grid/result_modifier.php) обоих шаблонов добавляется код из начала README. Страница [catalog/index.php](examples/catalog/index.php) получает результаты компонентов и строит ссылки после рекламного блока:
 
 ```php
-#region Основная выдача
-$pretty = require __DIR__ . '/../local/catalog/navigation.php';
-$links = $state->links(path: '/catalog/', query: $publicQuery, builder: $pretty);
-$seo = $links->seo(builder: $canonicalBuilder);
-#endregion Основная выдача
+#region catalog/index.php
+$catalog = $APPLICATION->IncludeComponent(componentName: 'bitrix:catalog.section', componentTemplate: 'grid', arParams: $catalogParams, returnResult: true);
+$news = $APPLICATION->IncludeComponent(componentName: 'bitrix:news.list', componentTemplate: 'feed', arParams: $newsParams, returnResult: true);
+
+foreach (['catalog' => $catalog, 'news' => $news] as $list => $result) {
+    $state = $result['NAV_STATE'] ?? null;
+    $pagination[$list] = is_array(value: $state)
+        ? PageState::fromArray(data: $state)->links(path: '/catalog/', query: $publicQuery)->toArray()
+        : null;
+}
+#endregion catalog/index.php
 ```
 
-Приложение выбирает основной список и реализует `CanonicalUrlBuilder::url(PageState $state, int $page): string`. Метод `seo()` вызывает его для текущей и существующих соседних страниц. Ключи `canonical`, `prev` и `next` содержат адреса для шаблона, отсутствующие соседи дают `null`. [Пример политики магазина](examples/run.php) исключает сортировку и новости. Пакет сам ничего не назначает в документе.
+Для запроса `?material=glass&sort=name&size=40&PAGEN_2=1&PAGEN_5=2` ссылка «Ещё» товаров ведёт на `/catalog/?material=glass&sort=name&size=40&PAGEN_2=2&PAGEN_5=2`: каталог открывает следующую страницу, новости остаются на своей. На последней странице `nextUrl` равен `null`.
 
-### Одни данные для API и Vue
+`links()` возвращает объект с полями `current`, `total`, `hasNext`, `pages`, `prevUrl` и `nextUrl`, а `toArray()` отдаёт их массивом для шаблона или JSON.
 
-В API отправьте JSON. В [шаблоне](examples/template.php) экранируйте его для конкретного атрибута в момент вывода.
+### Vue и API
+
+Тот же массив `$pagination` страница передаёт в шаблон списка для Vue ([template.php](examples/local/templates/shop/components/bitrix/catalog.section/grid/template.php)) или в JSON-ответ API ([api/catalog/index.php](examples/api/catalog/index.php)):
 
 ```php
-#region Шаблон приложения
-$payload = ['products' => $products, 'pagination' => $links?->toArray()];
-$json = json_encode(value: $payload, flags: JSON_THROW_ON_ERROR);
-echo '<div data-props="', htmlspecialchars(string: $json, flags: ENT_QUOTES | ENT_SUBSTITUTE, encoding: 'UTF-8'), '"></div>';
-#endregion Шаблон приложения
+#region api/catalog/index.php
+echo json_encode(
+    value: ['products' => $products, 'pagination' => $pagination['catalog']],
+    flags: JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+);
+#endregion api/catalog/index.php
 ```
+
+Для кнопки «Показать ещё» фронтенд берёт `pagination.nextUrl` и убирает кнопку, когда там `null`.
+
+### ЧПУ и canonical
+
+По умолчанию ссылки содержат `PAGEN_n`. Для адресов вида `/catalog/page-2/` передайте в `links()` свой `PageUrlBuilder`, а для `canonical`, `prev` и `next` вызовите `seo()` со своим `CanonicalUrlBuilder`. Схему адресов задаёт проект, пакет ничего не выводит в документ сам.
 
 ## Подключение
-
-Когда пакет доступен в Composer-репозитории приложения, установите его в каталоге проекта.
 
 ```sh
 composer require proand/bitrix-component-kit
 ```
 
-При установке Composer в `local/` подключите автозагрузчик до возврата конфигурации в `bitrix/.settings.php`. Для стандартных адресов регистрировать сервисы не требуется.
+Если Composer установлен в `local/`, подключите автозагрузчик в `bitrix/.settings.php` до `return`:
 
 ```php
 #region bitrix/.settings.php
@@ -110,21 +86,21 @@ require_once __DIR__ . '/../local/vendor/autoload.php';
 #endregion bitrix/.settings.php
 ```
 
+Регистрировать сервисы не нужно.
+
 ## Совместимость
 
 | Компонент | Версии и условия |
 |---|---|
-| PHP | `^8.3`, матрица 8.3 и 8.4, внешних зависимостей времени исполнения нет |
-| Битрикс | Сверено с main 26.150.0 и iblock 25.300.0. Объект `NAV_RESULT` с прямой нумерацией. Обратную нумерацию и показ всех записей пакет отклоняет |
-| Поля | `NavNum`, `NavPageNomer` и `NavPageCount` — положительные целые либо их десятичные записи без знака, пробелов и ведущих нулей. Для количества допустим также конечный целочисленный `float` от 1 до границы `PHP_INT_MAX` исключительно |
+| PHP | `^8.3`, проверки на 8.3 и 8.4, зависимостей времени выполнения нет |
+| Битрикс | Сверено с main 26.150.0 и iblock 25.300.0. Нужен `NAV_RESULT` с прямой нумерацией |
+| Поля `NAV_RESULT` | `NavNum`, `NavPageNomer`, `NavPageCount` — положительные целые или их десятичная запись. `NavPageCount` может быть целым `float` |
 
-Штатные компоненты преобразуют настройки `Y` и `N` в логические значения. При прямом вызове `CDBResult::NavQuery()` передавайте `false` для отключения `bDescPageNumbering` и `NavShowAll`. Строка `'N'` в этих полях результата означает для ядра включённый режим.
-
-При некорректных полях или неподдерживаемом режиме обе функции Navigation возвращают `null`. На последней странице `fromResult()` сохраняет состояние, `next()` возвращает `null`. Для собственного массива используйте формат `PageState::toArray()` с ключами `parameter`, `current` и `total`. Ошибка формата, пути или радиуса вызывает `InvalidArgumentException`.
+Обратную нумерацию и режим «показать все» пакет не поддерживает: `Navigation::fromResult()` возвращает `null`. При прямом вызове `CDBResult::NavQuery()` передавайте `false` для отключения этих режимов: строку `'N'` ядро считает включённым режимом.
 
 ## Безопасность
 
-Передавайте путь сайта без query и фрагмента, публичные параметры по списку разрешённых полей и доверенные построители URL. Не включайте токены или идентификаторы сессии. Экранируйте ссылки в шаблоне. [Политика безопасности](SECURITY.md)
+Передавайте в `links()` путь сайта без query и фрагмента и только публичные параметры запроса, без токенов и идентификаторов сессии. Адреса в шаблоне экранируйте через `htmlspecialchars()`. [Политика безопасности](SECURITY.md)
 
 ## Попробовать без Битрикса
 
@@ -133,4 +109,4 @@ composer install --no-dev
 php examples/run.php
 ```
 
-[Пример](examples/README.md) проверит строку страниц, ЧПУ, SEO, две независимые ссылки, исчезновение одной кнопки на последней странице и совпадение данных Vue с JSON-ответом.
+Скрипт выполняет `result_modifier.php` и страницу каталога из примера на заглушках ядра и проверяет ссылки обоих списков, последнюю страницу новостей и совпадение данных для Vue и API. Подробнее — в [examples/README.md](examples/README.md).
