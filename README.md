@@ -2,9 +2,9 @@
 
 В Laravel и Symfony контроллер разбирает запрос, выборка возвращает страницу данных, а представление решает, где показать навигацию. Перенос строки страниц под рекламный блок или передача её в JSON не меняют саму выборку.
 
-В 1С-Битрикс компоненты каталога и новостей уже листаются независимо, а штатная постраничная навигация выводит готовые ссылки внутри шаблона компонента. Сложности начинаются, когда навигация нужна в другом месте страницы или в JSON для фронтенда. У каждого списка свой номер `NavNum`, и если зашить в ссылку `PAGEN_1`, после добавления списка выше кнопка каталога может начать листать новости.
+В 1С-Битрикс компонент, который выбирает список, строит постраничную навигацию внутри себя. Если по вёрстке кнопка «Ещё» или ссылка на следующую страницу должна стоять вне списка, в другом месте страницы, получить эту ссылку из компонента нельзя. Штатными средствами Битрикса нельзя и просто отправить AJAX-запрос, чтобы компонент отработал с теми же фильтрами и вернул нужную страницу. У каждого списка свой номер `NavNum`, и если зашить в ссылку `PAGEN_1`, после добавления списка выше кнопка каталога может начать листать новости.
 
-**Bitrix Component Kit** позволяет получить данные навигации после работы компонента. `result_modifier.php` сохраняет состояние навигации из `NAV_RESULT`, `setResultCacheKeys()` оставляет его в кеше компонента, а `IncludeComponent()` с `returnResult: true` возвращает его странице. Дальше страница строит из этого состояния ссылки и выводит их где угодно: ниже на странице, в шаблоне для Vue или в API.
+**Bitrix Component Kit** позволяет получить данные навигации после работы компонента. `result_modifier.php` сохраняет состояние навигации из `NAV_RESULT`, `setResultCacheKeys()` оставляет его в кеше компонента, а `IncludeComponent()` с `returnResult: true` возвращает его странице. Из этого состояния страница строит ссылки для любого места вёрстки, для Vue и для AJAX-запроса следующей страницы.
 
 ```php
 #region result_modifier.php
@@ -55,18 +55,27 @@ foreach (['catalog' => $catalog, 'news' => $news] as $list => $result) {
 
 ### Vue и API
 
-Тот же массив `$pagination` страница передаёт в шаблон списка для Vue ([template.php](examples/local/templates/shop/components/bitrix/catalog.section/grid/template.php)) или в JSON-ответ API ([api/catalog/index.php](examples/api/catalog/index.php)):
+Тот же массив `$pagination` страница при первом выводе передаёт в шаблон списка для Vue ([template.php](examples/local/templates/shop/components/bitrix/catalog.section/grid/template.php)). По нажатию «Показать ещё» фронтенд отправляет AJAX-запрос на `pagination.nextUrl`:
 
-```php
-#region api/catalog/index.php
-echo json_encode(
-    value: ['products' => $products, 'pagination' => $pagination['catalog']],
-    flags: JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
-);
-#endregion api/catalog/index.php
+```js
+const response = await fetch(pagination.nextUrl, { headers: { Accept: 'application/json' } });
+const data = await response.json();
+// Здесь фронтенд добавляет data.products к списку товаров.
+pagination = data.pagination;
 ```
 
-Для кнопки «Показать ещё» фронтенд берёт `pagination.nextUrl` и убирает кнопку, когда там `null`.
+`nextUrl` ведёт на ту же страницу каталога и сохраняет текущие фильтры, сортировку и страницы соседних списков. Страница снова запускает те же компоненты с теми же фильтрами, а компонент каталога выбирает нужную страницу по своему `PAGEN_n` из адреса. На AJAX-запрос страница каталога после работы компонентов отдаёт JSON в том же формате, что [api/catalog/index.php](examples/api/catalog/index.php):
+
+```php
+#region catalog/index.php
+echo json_encode(
+    value: ['products' => $catalog['ITEMS'], 'pagination' => $pagination['catalog']],
+    flags: JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+);
+#endregion catalog/index.php
+```
+
+Фронтенд добавляет товары к списку. Новый `pagination.nextUrl` ведёт на следующую страницу с теми же фильтрами, а при `null` кнопка убирается.
 
 ### ЧПУ и canonical
 
