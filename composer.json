@@ -1,6 +1,6 @@
 {
     "name": "proand/bitrix-component-kit",
-    "description": "Prepare Bitrix component pagination and JSON data attributes",
+    "description": "Build pagination data and URLs from Bitrix component results",
     "type": "library",
     "keywords": [
         "bitrix",

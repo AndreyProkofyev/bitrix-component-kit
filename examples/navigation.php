@@ -2,18 +2,17 @@
 
 declare(strict_types=1);
 
-use Proand\Bitrix\Components\Navigation;
+use Proand\Bitrix\Components\PageUrlBuilder;
 
-#region local/templates/shop/include/next_link.php
-# Адрес относительно текущей страницы. Набор публичных параметров задаёт витрина.
-return static function (?object $navResult, array $query): ?string {
-    $next = $navResult === null ? null : Navigation::next(result: $navResult);
-    if ($next === null) {
-        return null;
+#region local/catalog/navigation.php
+# На сайте маршрут /catalog/page-2/ уже передаёт номер страницы выборке каталога.
+return new class implements PageUrlBuilder {
+    public function url(string $path, array $query, string $parameter, int $page): string
+    {
+        $base = $page === 1 ? $path : $path . 'page-' . $page . '/';
+        $suffix = http_build_query(data: $query, arg_separator: '&', encoding_type: PHP_QUERY_RFC3986);
+
+        return $suffix === '' ? $base : $base . '?' . $suffix;
     }
-
-    $query[$next['parameter']] = $next['page'];
-
-    return '?' . http_build_query(data: $query, arg_separator: '&', encoding_type: PHP_QUERY_RFC3986);
 };
-#endregion local/templates/shop/include/next_link.php
+#endregion local/catalog/navigation.php

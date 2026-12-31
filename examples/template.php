@@ -2,13 +2,11 @@
 
 declare(strict_types=1);
 
-use Proand\Bitrix\Components\PropsAttribute;
-
 #region local/templates/shop/include/product_list.php
-# Общая точка монтирования Vue для раздела каталога и подборки на главной.
-return static function (array $products, ?string $nextUrl): string {
-    $props = ['products' => $products, 'nextUrl' => $nextUrl];
+return static function (array $payload): string {
+    $json = json_encode(value: $payload, flags: JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $attribute = htmlspecialchars(string: $json, flags: ENT_QUOTES | ENT_SUBSTITUTE, encoding: 'UTF-8');
 
-    return '<div class="product-list" data-props="' . PropsAttribute::encode(props: $props) . '"></div>';
+    return '<div class="product-list" data-props="' . $attribute . '"></div>';
 };
 #endregion local/templates/shop/include/product_list.php

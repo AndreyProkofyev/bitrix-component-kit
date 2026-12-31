@@ -9,6 +9,21 @@ final class Navigation
     /** @return array{parameter: string, page: positive-int}|null */
     public static function next(object $result): ?array
     {
+        $state = self::fromResult(result: $result);
+        $page = $state?->nextPage();
+
+        return $page === null ? null : ['parameter' => $state->parameter, 'page' => $page];
+    }
+
+    public static function fromResult(object $result): ?PageState
+    {
+        foreach ([$result->bDescPageNumbering ?? false, $result->NavShowAll ?? false] as $flag) {
+            # CDBResult::NavQuery treats the literal string 'N' as true.
+            if (!in_array(needle: $flag, haystack: [false, 0, '0', ''], strict: true)) {
+                return null;
+            }
+        }
+
         $number = self::positiveInteger(value: $result->NavNum ?? null);
         $page = self::positiveInteger(value: $result->NavPageNomer ?? null);
         $count = $result->NavPageCount ?? null;
@@ -19,11 +34,11 @@ final class Navigation
                 : null;
         }
         $total = self::positiveInteger(value: $count);
-        if ($number === null || $page === null || $total === null || $page >= $total) {
+        if ($number === null || $page === null || $total === null || $page > $total) {
             return null;
         }
 
-        return ['parameter' => 'PAGEN_' . $number, 'page' => $page + 1];
+        return new PageState(parameter: 'PAGEN_' . $number, current: $page, total: $total);
     }
 
     /** @return positive-int|null */
