@@ -53,9 +53,50 @@ foreach (['catalog' => $catalog, 'news' => $news] as $list => $result) {
 
 `PageState::links()` возвращает объект `PageLinks` с публичными полями `pages` (список страниц с ключами `number` и `url`), `prevUrl` и `nextUrl`. Номер текущей страницы и общее число страниц доступны в `PageState` через `current` и `total`, а наличие следующей страницы возвращает `PageState::hasNext()`. Метод `PageLinks::toArray()` отдаёт массив с ключами `current`, `total`, `hasNext`, `pages`, `prevUrl` и `nextUrl` для шаблона или JSON.
 
-### Vue и API
+### Vue и JSON API
 
-Тот же массив `$pagination` страница при первом выводе передаёт в шаблон списка для Vue ([template.php](examples/local/templates/shop/components/bitrix/catalog.section/grid/template.php)). По нажатию «Показать ещё» фронтенд отправляет запрос через fetch на `pagination.nextUrl`:
+Список товаров на той же странице показывает Vue, а «Показать ещё» подгружает следующую страницу через fetch. Шаблон компонента для этого не подходит: он выполняется внутри `IncludeComponent()`, до того как страница получит `NAV_STATE` и построит ссылки, а его HTML попадает в кеш компонента вместе с параметрами запроса на момент записи.
+
+Поэтому [result_modifier.php](examples/local/templates/shop/components/bitrix/catalog.section/grid/result_modifier.php) сохраняет рядом с `NAV_STATE` публичную проекцию товаров `PRODUCTS` и добавляет оба ключа в `setResultCacheKeys()`. После шаблона ядро оставляет в результате `IncludeComponent()` только эти ключи, так что страница получает их и при попадании в кеш:
+
+```php
+#region result_modifier.php
+$arResult['PRODUCTS'] = [];
+foreach (is_array(value: $arResult['ITEMS'] ?? null) ? $arResult['ITEMS'] : [] as $item) {
+    if (!is_array(value: $item)) {
+        continue;
+    }
+
+    $picture = $item['PREVIEW_PICTURE'] ?? null;
+    $arResult['PRODUCTS'][] = [
+        'id' => (int) ($item['ID'] ?? 0),
+        'code' => (string) ($item['CODE'] ?? ''),
+        'name' => (string) ($item['NAME'] ?? ''),
+        'url' => (string) ($item['DETAIL_PAGE_URL'] ?? ''),
+        'picture' => is_array(value: $picture) && is_string(value: $picture['SRC'] ?? null) ? $picture['SRC'] : null,
+    ];
+}
+$this->getComponent()->setResultCacheKeys(arResultCacheKeys: ['NAV_STATE', 'PRODUCTS']);
+#endregion result_modifier.php
+```
+
+[template.php](examples/local/templates/shop/components/bitrix/catalog.section/grid/template.php) выводит только карточки товаров. Начальные данные Vue страница [catalog/index.php](examples/catalog/index.php) печатает после обоих компонентов, когда ссылки уже построены:
+
+```php
+#region catalog/index.php
+$catalogState = $catalog['NAV_STATE'] ?? null;
+$apiPagination = is_array(value: $catalogState)
+    ? PageState::fromArray(data: $catalogState)->links(path: '/api/catalog/', query: $publicQuery)->toArray()
+    : null;
+$vueProps = json_encode(
+    value: ['products' => $catalog['PRODUCTS'] ?? [], 'pagination' => $apiPagination],
+    flags: JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT,
+);
+?>
+<script type="application/json" id="catalog-vue-props"><?= $vueProps ?></script>
+```
+
+Ссылки для Vue строятся на `/api/catalog/`, поэтому `pagination.nextUrl` ведёт на JSON API, а не на HTML-страницу каталога. По нажатию «Показать ещё» фронтенд запрашивает этот адрес:
 
 ```js
 const response = await fetch(pagination.nextUrl, { headers: { Accept: 'application/json' } });
@@ -64,18 +105,31 @@ const data = await response.json();
 pagination = data.pagination;
 ```
 
-`nextUrl` ведёт на ту же страницу каталога и сохраняет текущие фильтры, сортировку и страницы соседних списков. Страница снова запускает те же компоненты с теми же фильтрами, а компонент каталога выбирает нужную страницу по своему `PAGEN_n` из адреса. На такой запрос страница каталога после работы компонентов отдаёт JSON в том же формате, что [api/catalog/index.php](examples/api/catalog/index.php):
+[api/catalog/index.php](examples/api/catalog/index.php) запускает тот же `bitrix:catalog.section` с теми же параметрами, компонент выбирает страницу по `PAGEN_n` из адреса. Вывод шаблона отбрасывается буфером, и ответ содержит только JSON:
 
 ```php
-#region catalog/index.php
+#region api/catalog/index.php
+ob_start();
+try {
+    $catalog = $APPLICATION->IncludeComponent(componentName: 'bitrix:catalog.section', componentTemplate: 'grid', arParams: $catalogParams, returnResult: true);
+} finally {
+    ob_end_clean();
+}
+
+$state = $catalog['NAV_STATE'] ?? null;
 echo json_encode(
-    value: ['products' => $catalog['ITEMS'], 'pagination' => $pagination['catalog']],
+    value: [
+        'products' => $catalog['PRODUCTS'] ?? [],
+        'pagination' => is_array(value: $state)
+            ? PageState::fromArray(data: $state)->links(path: '/api/catalog/', query: $publicQuery)->toArray()
+            : null,
+    ],
     flags: JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
 );
-#endregion catalog/index.php
+#endregion api/catalog/index.php
 ```
 
-Фронтенд добавляет товары к списку. Новый `pagination.nextUrl` ведёт на следующую страницу с теми же фильтрами, а при `null` кнопка убирается.
+Vue и JSON API получают одну и ту же проекцию `PRODUCTS`: `id`, `code`, `name`, `url` и `picture`. Закупочная цена, служебные поля товара и `sessid` из запроса в неё не попадают. Новый `pagination.nextUrl` ведёт на следующую страницу с теми же фильтрами, а на последней странице равен `null`, и кнопка убирается.
 
 ### ЧПУ и canonical
 
@@ -118,4 +172,4 @@ composer install --no-dev
 php examples/run.php
 ```
 
-Скрипт выполняет `result_modifier.php` и страницу каталога из примера на заглушках ядра и проверяет ссылки обоих списков, последнюю страницу новостей и совпадение данных для Vue и API. Подробнее — в [examples/README.md](examples/README.md).
+Скрипт выполняет `result_modifier.php`, шаблоны компонентов, страницу каталога и JSON API из примера на заглушках ядра в том же порядке, что и Битрикс. Он проверяет ссылки обоих списков, последнюю страницу новостей, данные Vue, ответ JSON API и отсутствие служебных полей в данных для фронтенда. Подробнее — в [examples/README.md](examples/README.md).

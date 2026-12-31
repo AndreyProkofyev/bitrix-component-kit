@@ -7,16 +7,16 @@ composer install --no-dev
 php examples/run.php
 ```
 
-Битрикс для запуска не нужен. `support/bitrix.php` заменяет `$APPLICATION`: каждый компонент выполняет `result_modifier.php` своего шаблона и возвращает результат странице. `run.php` открывает [catalog/index.php](catalog/index.php) и печатает проверки.
+Битрикс для запуска не нужен. `support/bitrix.php` заменяет `$APPLICATION`: каждый компонент выполняет `result_modifier.php` и `template.php` своего шаблона, а затем оставляет в результате только ключи из `setResultCacheKeys()`, как ядро Битрикса. `run.php` открывает [catalog/index.php](catalog/index.php) и печатает проверки.
 
 ## Файлы
 
 | Файл | Роль в проекте |
 |---|---|
-| [result_modifier.php](local/templates/shop/components/bitrix/catalog.section/grid/result_modifier.php) | Сохраняет состояние навигации компонента в `NAV_STATE` |
+| [result_modifier.php](local/templates/shop/components/bitrix/catalog.section/grid/result_modifier.php) | Сохраняет состояние навигации в `NAV_STATE` и публичную проекцию товаров в `PRODUCTS` |
 | [catalog/index.php](catalog/index.php) | Страница каталога: вызывает оба списка и строит ссылки после них |
-| [template.php](local/templates/shop/components/bitrix/catalog.section/grid/template.php) | Шаблон списка товаров, передаёт товары и навигацию в Vue |
-| [api/catalog/index.php](api/catalog/index.php) | Тот же список и навигация в JSON |
+| [template.php](local/templates/shop/components/bitrix/catalog.section/grid/template.php) | Шаблон списка товаров, выводит только карточки |
+| [api/catalog/index.php](api/catalog/index.php) | JSON API: товары страницы и навигация со ссылками на JSON API |
 
 ## Задача
 
@@ -69,12 +69,8 @@ foreach (['catalog' => $catalog, 'news' => $news] as $list => $result) {
 
 Результат: «Ещё» товаров ведёт на `PAGEN_2=2&PAGEN_5=2`, «Ещё» новостей — на `PAGEN_2=1&PAGEN_5=3`. На последней странице новостей `nextUrl` равен `null`.
 
-## Кейс 2. Vue и API
+## Кейс 2. Vue и JSON API
 
-[template.php](local/templates/shop/components/bitrix/catalog.section/grid/template.php) кладёт товары и навигацию каталога в атрибут для Vue:
+Шаблон компонента выполняется внутри `IncludeComponent()`, до того как страница построит ссылки, поэтому данные Vue готовит страница. `result_modifier.php` сохраняет `NAV_STATE` и `PRODUCTS` и добавляет их в `setResultCacheKeys()`. [template.php](local/templates/shop/components/bitrix/catalog.section/grid/template.php) выводит только карточки. После обоих компонентов [catalog/index.php](catalog/index.php) печатает `<script type="application/json" id="catalog-vue-props">` с `PRODUCTS` и навигацией, ссылки которой ведут на `/api/catalog/`.
 
-```html
-<div class="product-list" data-props="<?= htmlspecialchars(string: (string) $json, flags: ENT_QUOTES | ENT_SUBSTITUTE, encoding: 'UTF-8') ?>"></div>
-```
-
-[api/catalog/index.php](api/catalog/index.php) отдаёт те же данные как JSON. По нажатию «Показать ещё» фронтенд отправляет запрос через fetch на `pagination.nextUrl`. Это адрес той же страницы [catalog/index.php](catalog/index.php) с текущими фильтрами, сортировкой и номером следующей страницы. Там снова запускаются те же компоненты, и на запрос из фронтенда страница отдаёт товары и новую навигацию в этом формате JSON. `run.php` проверяет, что данные для Vue и API совпадают.
+По нажатию «Показать ещё» фронтенд запрашивает `pagination.nextUrl` через fetch. [api/catalog/index.php](api/catalog/index.php) запускает тот же компонент, отбрасывает HTML шаблона и отдаёт `products` и `pagination`. `run.php` проверяет, что JSON API возвращает запрошенную страницу без HTML, что `nextUrl` ведёт на следующую страницу API, а на последней равен `null`, и что служебные поля товара и `sessid` не попадают во фронтенд.
